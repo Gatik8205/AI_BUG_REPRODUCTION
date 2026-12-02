@@ -23,6 +23,7 @@ def testgen():
 
     code     = data["code"]
     language = data.get("language", "python").lower()
+    model    = data.get("model")
 
-    result = generate_tests(code, language)
+    result = generate_tests(code, language, model)
     return jsonify(result), 200

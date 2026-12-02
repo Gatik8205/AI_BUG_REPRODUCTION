@@ -32,8 +32,9 @@ def fix():
     code     = data["code"]
     language = data.get("language", "python").lower()
     bugs     = data.get("bugs", [])
+    model    = data.get("model")
 
-    result = generate_fix(code, language, bugs)
+    result = generate_fix(code, language, bugs, model)
 
     # Save to history
     try:

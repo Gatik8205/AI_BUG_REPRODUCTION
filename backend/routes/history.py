@@ -20,8 +20,20 @@ def history():
           "page": 1
         }
     """
-    page  = int(request.args.get("page",  1))
-    limit = int(request.args.get("limit", 10))
+    try:
+        page = int(request.args.get("page", 1))
+        if page < 1:
+            page = 1
+    except (ValueError, TypeError):
+        page = 1
+
+    try:
+        limit = int(request.args.get("limit", 10))
+        if limit < 1:
+            limit = 10
+    except (ValueError, TypeError):
+        limit = 10
+
     offset = (page - 1) * limit
 
     conn = get_db()
@@ -35,11 +47,16 @@ def history():
 
     reports = []
     for row in rows:
+        try:
+            bugs = json.loads(row["bugs"] or "[]")
+        except json.JSONDecodeError:
+            bugs = []
+
         reports.append({
             "id":         row["id"],
             "language":   row["language"],
             "code":       row["code"],
-            "bugs":       json.loads(row["bugs"] or "[]"),
+            "bugs":       bugs,
             "fix":        row["fix"],
             "created_at": row["created_at"]
         })

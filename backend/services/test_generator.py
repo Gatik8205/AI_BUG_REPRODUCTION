@@ -12,25 +12,26 @@ FRAMEWORK_MAP = {
 }
 
 
-def generate_tests(code: str, language: str) -> dict:
+def generate_tests(code: str, language: str, model: str = OLLAMA_MODEL) -> dict:
     """
-    Generates unit tests for the submitted code using Llama 3.
+    Generates unit tests for the submitted code using specified LLM model.
     Falls back to a template if Ollama is not running.
     """
+    selected_model = model or OLLAMA_MODEL
     framework = FRAMEWORK_MAP.get(language, "pytest")
     prompt    = _build_prompt(code, language, framework)
 
     try:
         response = requests.post(
             OLLAMA_URL,
-            json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False,
+            json={"model": selected_model, "prompt": prompt, "stream": False,
                   "options": {"temperature": 0.3}},
             timeout=180
         )
         if response.status_code == 200:
             raw = response.json().get("response", "")
             tests = _extract_code(raw)
-            return {"tests": tests, "framework": framework}
+            return {"tests": tests, "framework": framework, "model": selected_model}
         else:
             return _fallback_tests(language, framework)
 
@@ -87,6 +88,35 @@ class MainTest {
         // TODO: replace with actual method calls
         assertNotNull(null);
     }
+}
+""",
+        "c++": """// Generated test template (Ollama not running)
+#include <gtest/gtest.h>
+
+TEST(MainTest, BasicAssertions) {
+    // TODO: replace with actual method calls
+    EXPECT_EQ(1, 1);
+}
+""",
+        "cpp": """// Generated test template (Ollama not running)
+#include <gtest/gtest.h>
+
+TEST(MainTest, BasicAssertions) {
+    // TODO: replace with actual method calls
+    EXPECT_EQ(1, 1);
+}
+""",
+        "c": """// Generated test template (Ollama not running)
+#include <assert.h>
+
+void test_example() {
+    // TODO: replace with actual function calls
+    assert(1 == 1);
+}
+
+int main() {
+    test_example();
+    return 0;
 }
 """,
     }

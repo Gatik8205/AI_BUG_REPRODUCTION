@@ -1,4 +1,4 @@
-const BASE = "http://localhost:5000/api";
+const BASE = "/api";
 
 async function post(endpoint, body) {
   const res = await fetch(`${BASE}${endpoint}`, {
@@ -17,10 +17,11 @@ async function get(endpoint) {
 }
 
 export const api = {
+  models:    ()                      => get("/models"),
   analyze:   (code, language)        => post("/analyze",   { code, language }),
   reproduce: (code, language)        => post("/reproduce",  { code, language }),
-  fix:       (code, language, bugs)  => post("/fix",        { code, language, bugs }),
-  testgen:   (code, language)        => post("/testgen",    { code, language }),
+  fix:       (code, language, bugs, model)  => post("/fix",        { code, language, bugs, model }),
+  testgen:   (code, language, model)        => post("/testgen",    { code, language, model }),
   history:   (page = 1)              => get(`/history?page=${page}&limit=10`),
   deleteReport: async (id) => {
     const res = await fetch(`${BASE}/history/${id}`, { method: "DELETE" });

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { api } from "../api/client";
 
 const SAMPLE_BUGGY_CODE = {
@@ -61,12 +61,28 @@ const LANGUAGES = ["python", "java", "c++","c"];
 const OUTPUT_TABS = ["bugs", "output", "fix", "tests"];
 
 export default function AnalyzerPage() {
-  const [code,     setCode]     = useState(SAMPLE_BUGGY_CODE.python);
-  const [language, setLanguage] = useState("python");
-  const [loading,  setLoading]  = useState({});   // { analyze, reproduce, fix, testgen }
-  const [results,  setResults]  = useState({});   // { bugs, output, fix, tests }
-  const [activeOut, setActiveOut] = useState("bugs");
-  const [error,    setError]    = useState(null);
+  const [code,          setCode]          = useState(SAMPLE_BUGGY_CODE.python);
+  const [language,      setLanguage]      = useState("python");
+  const [selectedModel, setSelectedModel] = useState("llama3");
+  const [modelsList,    setModelsList]    = useState(["llama3", "codellama", "deepseek-coder"]);
+  const [ollamaOnline,  setOllamaOnline]  = useState(false);
+  const [loading,       setLoading]       = useState({});   // { analyze, reproduce, fix, testgen }
+  const [results,       setResults]       = useState({});   // { bugs, output, fix, tests }
+  const [activeOut,     setActiveOut]     = useState("bugs");
+  const [error,         setError]         = useState(null);
+
+  // ── fetch available models ────────────────────────────────────────────────
+  useEffect(() => {
+    api.models()
+      .then(data => {
+        if (data.models?.length) setModelsList(data.models);
+        if (data.default) setSelectedModel(data.default);
+        setOllamaOnline(!!data.ollama_online);
+      })
+      .catch(() => {
+        setOllamaOnline(false);
+      });
+  }, []);
 
   // ── helpers ──────────────────────────────────────────────────────────────
   const setLoad = (key, val) => setLoading(l => ({ ...l, [key]: val }));
@@ -106,7 +122,7 @@ export default function AnalyzerPage() {
     setLoad("fix", true);
     const bugs = results.bugs?.bugs || [];
     try {
-      const data = await api.fix(code, language, bugs);
+      const data = await api.fix(code, language, bugs, selectedModel);
       setRes("fix", data);
       setActiveOut("fix");
     } catch (e) {
@@ -120,7 +136,7 @@ export default function AnalyzerPage() {
     setError(null);
     setLoad("testgen", true);
     try {
-      const data = await api.testgen(code, language);
+      const data = await api.testgen(code, language, selectedModel);
       setRes("tests", data);
       setActiveOut("tests");
     } catch (e) {
@@ -151,9 +167,26 @@ export default function AnalyzerPage() {
         {/* LEFT — code input */}
         <div>
           <div className="card">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 8 }}>
               <span className="card-title" style={{ marginBottom: 0 }}>Code Input</span>
-              <div style={{ display: "flex", gap: 8 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                {/* Model Selector */}
+                <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <span title={ollamaOnline ? "Ollama Online" : "Ollama Offline (fallback active)"} style={{ fontSize: 10 }}>
+                    {ollamaOnline ? "🟢" : "🟡"}
+                  </span>
+                  <select
+                    className="lang-select"
+                    style={{ fontSize: 12, padding: "6px 8px" }}
+                    value={selectedModel}
+                    onChange={e => setSelectedModel(e.target.value)}
+                    title="Select AI Model"
+                  >
+                    {modelsList.map(m => <option key={m} value={m}>🤖 {m}</option>)}
+                  </select>
+                </div>
+
+                {/* Language Selector */}
                 <select
                   className="lang-select"
                   value={language}
@@ -282,7 +315,8 @@ export default function AnalyzerPage() {
 // ── Sub-components ─────────────────────────────────────────────────────────────
 
 function BugsPanel({ data }) {
-  const { bugs, summary } = data;
+  const bugs = data?.bugs || [];
+  const summary = data?.summary || data?.error || "Analysis completed.";
   return (
     <div>
       <div className="summary-bar">
@@ -293,9 +327,9 @@ function BugsPanel({ data }) {
         : (
           <div className="bug-list">
             {bugs.map((b, i) => (
-              <div key={i} className={`bug-item ${b.severity}`}>
+              <div key={i} className={`bug-item ${b.severity || "info"}`}>
                 <div className="bug-meta">
-                  <span className={`badge badge-${b.severity}`}>{b.severity}</span>
+                  <span className={`badge badge-${b.severity || "info"}`}>{b.severity || "info"}</span>
                   <span className="bug-type">{b.type}</span>
                   {b.line > 0 && <span className="bug-line">Line {b.line}</span>}
                 </div>
@@ -358,7 +392,6 @@ function FixPanel({ data, onApply }) {
           <pre className="output-block" style={{ 
             marginBottom: 10, 
             whiteSpace: "pre-wrap",
-            //overflowX: "auto"
             wordBreak: "break-word",
             fontFamily: "'Fira Code','Cascadia Code',monospace",
             fontSize:"12px",

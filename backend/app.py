@@ -5,6 +5,7 @@ from routes.reproduce import reproduce_bp
 from routes.fix import fix_bp
 from routes.history import history_bp
 from routes.testgen import testgen_bp
+from routes.models import models_bp
 from database import init_db
 
 app = Flask(__name__)
@@ -16,6 +17,7 @@ app.register_blueprint(reproduce_bp, url_prefix="/api")
 app.register_blueprint(fix_bp,       url_prefix="/api")
 app.register_blueprint(history_bp,   url_prefix="/api")
 app.register_blueprint(testgen_bp,   url_prefix="/api")
+app.register_blueprint(models_bp,    url_prefix="/api")
 
 # Initialize database on startup
 init_db()

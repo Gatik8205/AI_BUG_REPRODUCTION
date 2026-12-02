@@ -71,8 +71,9 @@ class PythonBugVisitor(ast.NodeVisitor):
             })
         self.generic_visit(node)
 
-    # --- mutable default argument ---
+    # --- function definitions (mutable defaults & unreachable code) ---
     def visit_FunctionDef(self, node):
+        # 1. Mutable default arguments
         for default in node.args.defaults:
             if isinstance(default, (ast.List, ast.Dict, ast.Set)):
                 self.bugs.append({
@@ -82,25 +83,40 @@ class PythonBugVisitor(ast.NodeVisitor):
                     "message":  f"Function '{node.name}' uses a mutable default argument "
                                 f"(list/dict/set). This is shared across all calls — use None instead."
                 })
+
+        # 2. Unreachable code after return
+        for i, stmt in enumerate(node.body[:-1]):
+            if isinstance(stmt, ast.Return):
+                self.bugs.append({
+                    "type":     "UnreachableCode",
+                    "line":     node.body[i + 1].lineno,
+                    "severity": "medium",
+                    "message":  "Code after 'return' is unreachable."
+                })
+                break
+
         self.generic_visit(node)
 
     # --- == None instead of is None ---
     def visit_Compare(self, node):
         for op, comp in zip(node.ops, node.comparators):
-            if isinstance(op, ast.Eq) and isinstance(comp, ast.Constant) and comp.value is None:
-                self.bugs.append({
-                    "type":     "EqualityWithNone",
-                    "line":     node.lineno,
-                    "severity": "low",
-                    "message":  "Use 'is None' instead of '== None' for identity checks."
-                })
-            if isinstance(op, ast.NotEq) and isinstance(comp, ast.Constant) and comp.value is None:
-                self.bugs.append({
-                    "type":     "EqualityWithNone",
-                    "line":     node.lineno,
-                    "severity": "low",
-                    "message":  "Use 'is not None' instead of '!= None' for identity checks."
-                })
+            is_none_check = (isinstance(comp, ast.Constant) and comp.value is None) or \
+                            (isinstance(node.left, ast.Constant) and node.left.value is None)
+            if is_none_check:
+                if isinstance(op, ast.Eq):
+                    self.bugs.append({
+                        "type":     "EqualityWithNone",
+                        "line":     node.lineno,
+                        "severity": "low",
+                        "message":  "Use 'is None' instead of '== None' for identity checks."
+                    })
+                elif isinstance(op, ast.NotEq):
+                    self.bugs.append({
+                        "type":     "EqualityWithNone",
+                        "line":     node.lineno,
+                        "severity": "low",
+                        "message":  "Use 'is not None' instead of '!= None' for identity checks."
+                    })
         self.generic_visit(node)
 
     # --- division inside integer context (potential ZeroDivisionError) ---
@@ -113,29 +129,6 @@ class PythonBugVisitor(ast.NodeVisitor):
                     "line":     node.lineno,
                     "severity": "high",
                     "message":  "Division by literal zero detected — this will raise ZeroDivisionError."
-                })
-        self.generic_visit(node)
-
-    # --- unreachable code after return ---
-    def visit_FunctionDef(self, node):  # noqa: F811
-        for i, stmt in enumerate(node.body[:-1]):
-            if isinstance(stmt, ast.Return):
-                self.bugs.append({
-                    "type":     "UnreachableCode",
-                    "line":     node.body[i + 1].lineno,
-                    "severity": "medium",
-                    "message":  "Code after 'return' is unreachable."
-                })
-                break
-        # Check mutable defaults (re-check here since we overrode the method)
-        for default in node.args.defaults:
-            if isinstance(default, (ast.List, ast.Dict, ast.Set)):
-                self.bugs.append({
-                    "type":     "MutableDefaultArgument",
-                    "line":     node.lineno,
-                    "severity": "high",
-                    "message":  f"Function '{node.name}' uses a mutable default argument. "
-                                "Use None instead."
                 })
         self.generic_visit(node)
 
@@ -163,22 +156,24 @@ def _regex_checks_python(code: str) -> list:
     return bugs
 
 
-# ── Generic checks for Java / C++ ─────────────────────────────────────────────
+# ── Generic checks for Java / C++ / C ─────────────────────────────────────────
 
 def _analyze_generic(code: str, language: str) -> list:
     """
-    Basic regex-based checks for Java and C++.
-    Full AST support for these languages will be added in Phase 2.
+    Basic regex-based checks for Java, C++, and C.
     """
     bugs = []
     lines = code.splitlines()
+
+    # Strip single line comments to avoid false positives in memory leak checks
+    code_no_comments = re.sub(r'//.*', '', code)
 
     for i, line in enumerate(lines, start=1):
         stripped = line.strip()
 
         if language == "java":
-            # == on strings
-            if re.search(r'"[^"]*"\s*==\s*|==\s*"[^"]*"', line):
+            # == on strings (literals or identifiers)
+            if re.search(r'"[^"]*"\s*==|==\s*"[^"]*"', line):
                 bugs.append({
                     "type":     "StringEqualityJava",
                     "line":     i,
@@ -203,8 +198,8 @@ def _analyze_generic(code: str, language: str) -> list:
                     "severity": "low",
                     "message":  "'using namespace std' in global scope can cause name conflicts."
                 })
-            # naked new without delete (very basic heuristic)
-            if re.search(r"\bnew\b", line) and "delete" not in code:
+            # naked new without delete
+            if re.search(r"\bnew\b", line) and not re.search(r"\bdelete\b", code_no_comments):
                 bugs.append({
                     "type":     "PotentialMemoryLeak",
                     "line":     i,
@@ -212,26 +207,30 @@ def _analyze_generic(code: str, language: str) -> list:
                     "message":  "'new' used but no 'delete' found in this snippet — potential memory leak."
                 })
 
+        if language == "c":
+            if re.search(r'\bmalloc\b', line) and not re.search(r'\bfree\b', code_no_comments):
+                bugs.append({
+                    "type":     "MemoryLeak",
+                    "line":     i,
+                    "severity": "high",
+                    "message":  "'malloc()' used but 'free()' not found — memory leak possible."
+                })
+            if re.search(r'\bgets\s*\(', line):
+                bugs.append({
+                    "type":     "UnsafeFunction",
+                    "line":     i,
+                    "severity": "high",
+                    "message":  "gets() is unsafe and removed in C11. Use fgets() instead."
+                })
+
         # Common across all languages
         if re.search(r"\b(TODO|FIXME|HACK)\b", line, re.IGNORECASE):
             bugs.append({
-                "type": "TodoComment", "line": i,
-                "severity": "info", "message": f"Unresolved comment: {stripped}"
+                "type": "TodoComment",
+                "line": i,
+                "severity": "info",
+                "message": f"Unresolved comment: {stripped}"
             })
-
-        if language == "c":
-            if re.search(r'\bmalloc\b',line)  and 'free' not in code:
-                bugs.append({
-                    "type":     "MemoryLeak","line":     i,
-                    "severity": "high",
-                    "message":  "'malloc() used but free() not found- memory leak possible."
-                })
-            if re.search(r'gets\s*\(',line):
-                bugs.append({
-                    "type":     "UnsafeFunction","line":     i,
-                    "severity": "high",
-                    "message":  "gets() is unsafe and removed in C11.. Use fgets() instead."
-                })
 
     return bugs
 
